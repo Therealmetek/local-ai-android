@@ -11,7 +11,7 @@ android {
     defaultConfig {
         applicationId = "com.example.llama.aichat"
 
-        minSdk = 33
+        minSdk = 28
         targetSdk = 36
 
         versionCode = 1
