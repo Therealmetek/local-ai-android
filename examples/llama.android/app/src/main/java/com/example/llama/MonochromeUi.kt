@@ -1,5 +1,5 @@
 // Keep the exact same `package ...` line that is at the top of your MainActivity.kt!
-package com.arm.aichat
+package com.example.llama
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
