@@ -18,6 +18,12 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      - name: Setup Android SDK & Accept Licenses
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
+
       - name: Build Debug APK
         working-directory: examples/llama.android
         run: |
