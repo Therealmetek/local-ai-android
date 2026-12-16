@@ -17,6 +17,15 @@ class InferenceEngineImpl(context: Context) : InferenceEngine {
     private var isModelLoaded = false
 
     companion object {
+        @Volatile
+        private var instance: InferenceEngine? = null
+
+        fun getInstance(context: Context): InferenceEngine {
+            return instance ?: synchronized(this) {
+                instance ?: InferenceEngineImpl(context.applicationContext).also { instance = it }
+            }
+        }
+
         init {
             System.loadLibrary("ai-chat")
         }
@@ -95,5 +104,6 @@ class InferenceEngineImpl(context: Context) : InferenceEngine {
         }
         shutdown()
         nativeDispatcher.close()
+        instance = null
     }
 }
