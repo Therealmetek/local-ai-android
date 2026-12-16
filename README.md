@@ -64,3 +64,18 @@ The Android project lives in `examples/llama.android/`.
 cd examples/llama.android
 chmod +x gradlew
 ./gradlew assembleDebug --no-daemon
+```
+
+The compiled APK will be output to:
+```text
+examples/llama.android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Automated builds are also configured via GitHub Actions under the **`Build llama.android APK`** workflow.
+
+---
+
+## License & Acknowledgments
+
+- **App & Inference Engine:** Built on [`ggml-org/llama.cpp`](https://github.com/ggml-org/llama.cpp) and distributed under the **MIT License**. Original copyright belongs to the `ggml` / `llama.cpp` authors (`Copyright (c) 2023-2026 The ggml authors`). See the [`LICENSE`](./LICENSE) file in this repository (or the [upstream `llama.cpp` LICENSE](https://github.com/ggml-org/llama.cpp/blob/master/LICENSE)) for full terms.
+- **Models:** This repository does not include or distribute any `.gguf` model weights. Any models you download and load into the app are governed by their respective authors' licenses (e.g., Apache 2.0, Gemma Terms of Use, Llama Community License).
