@@ -52,7 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var isGenerating: Boolean = false
     private var generationJob: Job? = null
 
-    // Saved slider settings (Moto G7 4GB defaults)
+// Saved slider settings (4GB RAM defaults)
     private var selectedCtx = 1024
     private var selectedThreads = 4
     private var selectedMaxPredict = 256
