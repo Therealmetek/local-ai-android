@@ -22,22 +22,35 @@ static std::string join(const std::vector<T> &values, const std::string &delim) 
 }
 
 /**
- * LLama resources: context, model, batch and sampler
+- LLama resources: context, model, batch and sampler
  */
-constexpr int   N_THREADS_MIN           = 2;
-constexpr int   N_THREADS_MAX           = 4;
-constexpr int   N_THREADS_HEADROOM      = 2;
-
-constexpr int   DEFAULT_CONTEXT_SIZE    = 8192;
 constexpr int   OVERFLOW_HEADROOM       = 4;
-constexpr int   BATCH_SIZE              = 512;
+constexpr int   BATCH_SIZE              = 256;
+constexpr int   UBATCH_SIZE             = 128;
 constexpr float DEFAULT_SAMPLER_TEMP    = 0.3f;
 
-static llama_model                      * g_model;
-static llama_context                    * g_context;
+// Runtime-configurable parameters (controlled by UI sliders)
+static int g_context_size = 1024;
+static int g_threads      = 4;
+
+static llama_model                      * g_model = nullptr;
+static llama_context                    * g_context = nullptr;
 static common_batch                       g_batch;
 static common_chat_templates_ptr          g_chat_templates;
-static common_sampler                   * g_sampler;
+static common_sampler                   * g_sampler = nullptr;
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_nativeSetConfig(
+        JNIEnv * /*env*/, jobject /*unused*/, jint ctx_size, jint threads) {
+    if (ctx_size >= 512 && ctx_size <= 8192) {
+        g_context_size = ctx_size;
+    }
+    if (threads >= 1 && threads <= 8) {
+        g_threads = threads;
+    }
+    LOGi("%s: Updated config -> n_ctx=%d, n_threads=%d", __func__, g_context_size, g_threads);
+}
 
 extern "C"
 JNIEXPORT void JNICALL
@@ -73,28 +86,27 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_load(JNIEnv *env, jobject, jstr
     return 0;
 }
 
-static llama_context *init_context(llama_model *model, const int n_ctx = DEFAULT_CONTEXT_SIZE) {
+static llama_context *init_context(llama_model *model, const int n_ctx = -1) {
     if (!model) {
         LOGe("%s: model cannot be null", __func__);
         return nullptr;
     }
 
-    // Multi-threading setup
-    const int n_threads = std::max(N_THREADS_MIN, std::min(N_THREADS_MAX,
-                                                     (int) sysconf(_SC_NPROCESSORS_ONLN) -
-                                                     N_THREADS_HEADROOM));
-    LOGi("%s: Using %d threads", __func__, n_threads);
+    const int target_ctx = (n_ctx > 0) ? n_ctx : g_context_size;
+    const int max_hw_threads = std::max(1, (int) sysconf(_SC_NPROCESSORS_ONLN));
+    const int n_threads = std::max(1, std::min(g_threads, max_hw_threads));
+    LOGi("%s: Using %d threads, n_ctx=%d", __func__, n_threads, target_ctx);
 
     // Context parameters setup
     llama_context_params ctx_params = llama_context_default_params();
     const int trained_context_size = llama_model_n_ctx_train(model);
-    if (n_ctx > trained_context_size) {
+    if (target_ctx > trained_context_size) {
         LOGw("%s: Model was trained with only %d context size! Enforcing %d context size...",
-             __func__, trained_context_size, n_ctx);
+             __func__, trained_context_size, target_ctx);
     }
-    ctx_params.n_ctx = n_ctx;
+    ctx_params.n_ctx = target_ctx;
     ctx_params.n_batch = BATCH_SIZE;
-    ctx_params.n_ubatch = BATCH_SIZE;
+    ctx_params.n_ubatch = UBATCH_SIZE;
     ctx_params.n_threads = n_threads;
     ctx_params.n_threads_batch = n_threads;
     auto *context = llama_init_from_model(g_model, ctx_params);
@@ -113,7 +125,7 @@ static common_sampler *new_sampler(float temp) {
 extern "C"
 JNIEXPORT jint JNICALL
 Java_com_arm_aichat_internal_InferenceEngineImpl_prepare(JNIEnv * /*env*/, jobject /*unused*/) {
-    auto *context = init_context(g_model);
+    auto *context = init_context(g_model, g_context_size);
     if (!context) { return 1; }
     g_context = context;
     g_batch = common_batch(context);
@@ -181,7 +193,6 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_benchModel(JNIEnv *env, jobject
         const auto t_pp_end = ggml_time_us();
 
         // bench text generation
-
         LOGi("Benchmark text generation (tg = %d)", tg);
 
         llama_memory_clear(llama_get_memory(context), false);
@@ -248,37 +259,30 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_benchModel(JNIEnv *env, jobject
 
 
 /**
- * Completion loop's long-term states:
- * - chat management
- * - position tracking
+- Completion loop's long-term states:
+- - chat management
+- - position tracking
  */
 constexpr const char *ROLE_SYSTEM       = "system";
 constexpr const char *ROLE_USER         = "user";
 constexpr const char *ROLE_ASSISTANT    = "assistant";
 
 static std::vector<common_chat_msg> chat_msgs;
-static llama_pos system_prompt_position;
-static llama_pos current_position;
+static llama_pos system_prompt_position = 0;
+static llama_pos current_position = 0;
 
 static void reset_long_term_states(const bool clear_kv_cache = true) {
     chat_msgs.clear();
     system_prompt_position = 0;
     current_position = 0;
 
-    if (clear_kv_cache)
+    if (clear_kv_cache && g_context != nullptr) {
         llama_memory_clear(llama_get_memory(g_context), false);
+    }
 }
 
-/**
- * TODO-hyin: implement sliding-window version as a better alternative
- *
- * Context shifting by discarding the older half of the tokens appended after system prompt:
- * - take the [system_prompt_position] first tokens from the original prompt
- * - take half of the last (system_prompt_position - system_prompt_position) tokens
- * - recompute the logits in batches
- */
 static void shift_context() {
-    const int n_discard = (current_position - system_prompt_position) / 2;
+    const int n_discard = std::max(1, (current_position - system_prompt_position) / 2);
     LOGi("%s: Discarding %d tokens", __func__, n_discard);
     llama_memory_seq_rm(llama_get_memory(g_context), 0, system_prompt_position, system_prompt_position + n_discard);
     llama_memory_seq_add(llama_get_memory(g_context), 0, system_prompt_position + n_discard, current_position, -n_discard);
@@ -298,12 +302,12 @@ static std::string chat_add_and_format(const std::string &role, const std::strin
 }
 
 /**
- * Completion loop's short-term states:
- * - stop generation position
- * - token chars caching
- * - current assistant message being generated
+- Completion loop's short-term states:
+- - stop generation position
+- - token chars caching
+- - current assistant message being generated
  */
-static llama_pos stop_generation_position;
+static llama_pos stop_generation_position = 0;
 static std::string cached_token_chars;
 static std::ostringstream assistant_ss;
 
@@ -311,32 +315,42 @@ static void reset_short_term_states() {
     stop_generation_position = 0;
     cached_token_chars.clear();
     assistant_ss.str("");
+    assistant_ss.clear();
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_arm_aichat_internal_InferenceEngineImpl_clearChatMemory(
+        JNIEnv * /*env*/, jobject /*unused*/) {
+    reset_long_term_states(true);
+    reset_short_term_states();
+    LOGi("%s: Chat memory and KV cache cleared.", __func__);
 }
 
 static int decode_tokens_in_batches(
         llama_context *context,
         common_batch &batch,
         const llama_tokens &tokens,
-        const llama_pos start_pos,
         const bool compute_last_logit = false) {
-    // Process tokens in batches using the global batch
-    LOGd("%s: Decode %d tokens starting at position %d", __func__, (int) tokens.size(), start_pos);
+    const int n_ctx = (int) llama_n_ctx(context);
+    LOGd("%s: Decode %d tokens starting at position %d", __func__, (int) tokens.size(), current_position);
+
     for (int i = 0; i < (int) tokens.size(); i += BATCH_SIZE) {
         const int cur_batch_size = std::min((int) tokens.size() - i, BATCH_SIZE);
         batch.clear();
         LOGv("%s: Preparing a batch size of %d starting at: %d", __func__, cur_batch_size, i);
 
-        // Shift context if current batch cannot fit into the context
-        if (start_pos + i + cur_batch_size >= DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM) {
-            LOGw("%s: Current batch won't fit into context! Shifting...", __func__);
+        // Shift context if current batch cannot fit into the active context window
+        if (current_position + cur_batch_size >= n_ctx - OVERFLOW_HEADROOM) {
+            LOGw("%s: Current batch won't fit into context (%d)! Shifting...", __func__, n_ctx);
             shift_context();
         }
 
-        // Add tokens to the batch with proper positions
+        // Add tokens to the batch with up-to-date positions
         for (int j = 0; j < cur_batch_size; j++) {
             const llama_token token_id = tokens[i + j];
-            const llama_pos position = start_pos + i + j;
-            const bool want_logit = compute_last_logit && (i + j == tokens.size() - 1);
+            const llama_pos position = current_position + j;
+            const bool want_logit = compute_last_logit && (i + j == (int) tokens.size() - 1);
             batch.add(token_id, position, 0, want_logit);
         }
 
@@ -346,6 +360,8 @@ static int decode_tokens_in_batches(
             LOGe("%s: llama_decode failed w/ %d", __func__, decode_result);
             return 1;
         }
+
+        current_position += cur_batch_size;
     }
     return 0;
 }
@@ -376,26 +392,23 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processSystemPrompt(
     // Tokenize system prompt
     const auto system_tokens = common_tokenize(g_context, formatted_system_prompt,
                                                has_chat_template, has_chat_template);
-    for (auto id: system_tokens) {
-        LOGv("token: `%s`\t -> `%d`", common_token_to_piece(g_context, id).c_str(), id);
-    }
 
     // Handle context overflow
-    const int max_batch_size = DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM;
+    const int n_ctx = (int) llama_n_ctx(g_context);
+    const int max_batch_size = n_ctx - OVERFLOW_HEADROOM;
     if ((int) system_tokens.size() > max_batch_size) {
         LOGe("%s: System prompt too long for context! %d tokens, max: %d",
              __func__, (int) system_tokens.size(), max_batch_size);
         return 1;
     }
 
-    // Decode system tokens in batches
-    if (decode_tokens_in_batches(g_context, g_batch, system_tokens, current_position)) {
+    // Decode system tokens in batches (updates current_position)
+    if (decode_tokens_in_batches(g_context, g_batch, system_tokens, false)) {
         LOGe("%s: llama_decode() failed!", __func__);
         return 2;
     }
 
-    // Update position
-    system_prompt_position = current_position = (int) system_tokens.size();
+    system_prompt_position = current_position;
     return 0;
 }
 
@@ -422,30 +435,25 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
     }
     env->ReleaseStringUTFChars(juser_prompt, user_prompt);
 
-    // Decode formatted user prompts
+    // Tokenize formatted user prompt
     auto user_tokens = common_tokenize(g_context, formatted_user_prompt, has_chat_template, has_chat_template);
-    for (auto id: user_tokens) {
-        LOGv("token: `%s`\t -> `%d`", common_token_to_piece(g_context, id).c_str(), id);
-    }
 
-    // Ensure user prompt doesn't exceed the context size by truncating if necessary.
-    const int user_prompt_size = (int) user_tokens.size();
-    const int max_batch_size = DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM;
-    if (user_prompt_size > max_batch_size) {
-        const int skipped_tokens = user_prompt_size - max_batch_size;
+    // Ensure user prompt doesn't exceed the active context size
+    const int n_ctx = (int) llama_n_ctx(g_context);
+    const int max_batch_size = n_ctx - OVERFLOW_HEADROOM;
+    if ((int) user_tokens.size() > max_batch_size) {
+        const int skipped_tokens = (int) user_tokens.size() - max_batch_size;
         user_tokens.resize(max_batch_size);
         LOGw("%s: User prompt too long! Skipped %d tokens!", __func__, skipped_tokens);
     }
 
-    // Decode user tokens in batches
-    if (decode_tokens_in_batches(g_context, g_batch, user_tokens, current_position, true)) {
+    // Decode user tokens in batches (updates current_position)
+    if (decode_tokens_in_batches(g_context, g_batch, user_tokens, true)) {
         LOGe("%s: llama_decode() failed!", __func__);
         return 2;
     }
 
-    // Update position
-    current_position += user_prompt_size;
-    stop_generation_position = current_position + user_prompt_size + n_predict;
+    stop_generation_position = current_position + n_predict;
     return 0;
 }
 
@@ -457,16 +465,12 @@ static bool is_valid_utf8(const char *string) {
 
     while (*bytes != 0x00) {
         if ((*bytes & 0x80) == 0x00) {
-            // U+0000 to U+007F
             num = 1;
         } else if ((*bytes & 0xE0) == 0xC0) {
-            // U+0080 to U+07FF
             num = 2;
         } else if ((*bytes & 0xF0) == 0xE0) {
-            // U+0800 to U+FFFF
             num = 3;
         } else if ((*bytes & 0xF8) == 0xF0) {
-            // U+10000 to U+10FFFF
             num = 4;
         } else {
             return false;
@@ -489,9 +493,11 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_generateNextToken(
         JNIEnv *env,
         jobject /*unused*/
 ) {
+    const int n_ctx = (int) llama_n_ctx(g_context);
+
     // Infinite text generation via context shifting
-    if (current_position >= DEFAULT_CONTEXT_SIZE - OVERFLOW_HEADROOM) {
-        LOGw("%s: Context full! Shifting...", __func__);
+    if (current_position >= n_ctx - OVERFLOW_HEADROOM) {
+        LOGw("%s: Context full (%d)! Shifting...", __func__, n_ctx);
         shift_context();
     }
 
@@ -542,20 +548,26 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_generateNextToken(
     return result;
 }
 
-
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_arm_aichat_internal_InferenceEngineImpl_unload(JNIEnv * /*unused*/, jobject /*unused*/) {
-    // Reset long-term & short-term states
     reset_long_term_states();
     reset_short_term_states();
 
-    // Free up resources
-    common_sampler_free(g_sampler);
+    if (g_sampler != nullptr) {
+        common_sampler_free(g_sampler);
+        g_sampler = nullptr;
+    }
     g_chat_templates.reset();
     g_batch = common_batch();
-    llama_free(g_context);
-    llama_model_free(g_model);
+    if (g_context != nullptr) {
+        llama_free(g_context);
+        g_context = nullptr;
+    }
+    if (g_model != nullptr) {
+        llama_model_free(g_model);
+        g_model = nullptr;
+    }
 }
 
 extern "C"
