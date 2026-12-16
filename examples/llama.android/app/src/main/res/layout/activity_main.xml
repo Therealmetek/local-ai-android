@@ -1,77 +1,267 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/main"
+<androidx.drawerlayout.widget.DrawerLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/drawer_layout"
+    android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:layout_width="match_parent">
+    android:background="#000000">
 
+    <!-- MAIN CHAT SCREEN -->
     <LinearLayout
-        android:fitsSystemWindows="true"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:layout_marginEnd="4dp"
-        tools:context=".MainActivity">
+        android:background="#000000">
 
-        <ScrollView
+        <!-- Top Bar -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="12dp"
+            android:background="#121212">
+
+            <Button
+                android:id="@+id/btn_menu"
+                android:layout_width="44dp"
+                android:layout_height="40dp"
+                android:text="☰"
+                android:textSize="18sp"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#222222"
+                android:padding="0dp" />
+
+            <TextView
+                android:id="@+id/tv_model_title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:paddingHorizontal="10dp"
+                android:text="No Model Loaded"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold"
+                android:textSize="14sp"
+                android:maxLines="1"
+                android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/tv_status_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="IDLE"
+                android:textColor="#1E90FF"
+                android:textSize="11sp"
+                android:fontFamily="monospace" />
+        </LinearLayout>
+
+        <!-- Warning Banner (RAM / Context Reload Needed) -->
+        <TextView
+            android:id="@+id/tv_warning_banner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#332200"
+            android:textColor="#FFCC66"
+            android:textSize="12sp"
+            android:padding="10dp"
+            android:visibility="gone" />
+
+        <!-- Chat Messages -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rv_chat"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
-            android:fadeScrollbars="false">
+            android:padding="10dp"
+            android:clipToPadding="false" />
 
-            <TextView
-                android:id="@+id/gguf"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:padding="16dp"
-                android:text="Selected GGUF model's metadata will show here."
-                style="@style/TextAppearance.MaterialComponents.Body2" />
-
-        </ScrollView>
-
-        <com.google.android.material.divider.MaterialDivider
-            android:layout_width="match_parent"
-            android:layout_height="2dp"
-            android:layout_marginHorizontal="16dp" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/messages"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="4"
-            android:fadeScrollbars="false"
-            android:scrollbars="vertical"
-            app:reverseLayout="true"
-            tools:listitem="@layout/item_message_assistant"/>
-
+        <!-- Bottom Input Row -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:paddingStart="16dp"
-            android:paddingEnd="4dp">
+            android:gravity="center_vertical"
+            android:padding="8dp"
+            android:background="#121212">
 
-            <EditText
-                android:id="@+id/user_input"
-                android:enabled="false"
-                android:layout_width="0dp"
-                android:layout_weight="1"
-                android:layout_height="match_parent"
-                android:padding="8dp"
-                style="@style/TextAppearance.MaterialComponents.Body2"
-                android:hint="Please first pick a GGUF model file to import." />
-
-            <com.google.android.material.floatingactionbutton.FloatingActionButton
-                android:id="@+id/fab"
-                android:enabled="true"
-                style="@style/Widget.Material3.FloatingActionButton.Primary"
+            <CheckBox
+                android:id="@+id/cb_think"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_margin="12dp"
-                android:src="@drawable/outline_folder_open_24" />
+                android:text="Think"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:enabled="false"
+                android:checked="false"
+                android:alpha="0.4" />
+
+            <EditText
+                android:id="@+id/et_prompt"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginHorizontal="6dp"
+                android:hint="Message..."
+                android:textColor="#FFFFFF"
+                android:textColorHint="#777777"
+                android:background="#1E1E1E"
+                android:padding="10dp"
+                android:maxLines="4"
+                android:inputType="textMultiLine|textCapSentences" />
+
+            <Button
+                android:id="@+id/btn_send"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:text="Send"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#1E90FF" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- LEFT SLIDER DRAWER (NEW CHAT + MODEL + SLIDERS) -->
+    <ScrollView
+        android:layout_width="300dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="#111111"
+        android:clickable="true"
+        android:focusable="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="LOCAL AI // SETTINGS"
+                android:textColor="#FFFFFF"
+                android:fontFamily="monospace"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:paddingBottom="6dp" />
+
+            <TextView
+                android:id="@+id/tv_ram_info"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="RAM: Checking..."
+                android:textColor="#1E90FF"
+                android:fontFamily="monospace"
+                android:textSize="11sp"
+                android:paddingBottom="14dp" />
+
+            <!-- New Chat Button -->
+            <Button
+                android:id="@+id/btn_new_chat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="+ NEW CHAT"
+                android:textColor="#000000"
+                android:backgroundTint="#FFFFFF"
+                android:layout_marginBottom="8dp" />
+
+            <!-- Zero-Copy Model Picker -->
+            <Button
+                android:id="@+id/btn_select_model"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="SELECT .GGUF MODEL"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#1E90FF"
+                android:layout_marginBottom="8dp" />
+
+            <!-- Apply Settings / Reload Model -->
+            <Button
+                android:id="@+id/btn_reload_model"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="RELOAD MODEL (APPLY)"
+                android:textColor="#FFFFFF"
+                android:backgroundTint="#2B2B2B"
+                android:layout_marginBottom="16dp" />
+
+            <!-- Context Window Slider -->
+            <TextView
+                android:id="@+id/tv_ctx_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Context Window: 1024 tokens"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <SeekBar
+                android:id="@+id/seek_ctx"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="14"
+                android:progress="2"
+                android:layout_marginVertical="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Warning: Changing context requires tapping Reload Model and starts a new chat. Use 512–1024 on 4GB RAM."
+                android:textColor="#FFAA44"
+                android:textSize="11sp"
+                android:paddingBottom="14dp" />
+
+            <!-- CPU Threads Slider -->
+            <TextView
+                android:id="@+id/tv_threads_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="CPU Threads: 4"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <SeekBar
+                android:id="@+id/seek_threads"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="7"
+                android:progress="3"
+                android:layout_marginVertical="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="4 threads is optimal for Moto G7 / 4GB phones. Requires Reload Model to apply."
+                android:textColor="#888888"
+                android:textSize="11sp"
+                android:paddingBottom="14dp" />
+
+            <!-- Max Reply Length Slider -->
+            <TextView
+                android:id="@+id/tv_predict_label"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Max Reply Length: 256 tokens"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <SeekBar
+                android:id="@+id/seek_predict"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="7"
+                android:progress="1"
+                android:layout_marginVertical="4dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Applies immediately to your next message."
+                android:textColor="#888888"
+                android:textSize="11sp" />
 
         </LinearLayout>
+    </ScrollView>
 
-    </LinearLayout>
-</androidx.constraintlayout.widget.ConstraintLayout>
+</androidx.drawerlayout.widget.DrawerLayout>
